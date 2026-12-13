@@ -23,7 +23,7 @@ Funciona en **Termux (Android)**, **Kali Linux / NetHunter**, Debian, Ubuntu y c
 ## ✨ Qué hace
 
 - **Agente real**: lee y edita archivos, ejecuta comandos en bash, busca en tu código, y pide permiso antes de cambiar algo.
-- **Cualquier modelo**: OpenRouter (con modelos gratis), Groq, Gemini, Mistral, DeepSeek, OpenAI, Anthropic, y modelos **locales** con Ollama o LM Studio. Cualquier API compatible con OpenAI se añade con un comando.
+- **Cualquier modelo**: OpenRouter (con modelos gratis), Groq, Gemini, Mistral, DeepSeek, **NVIDIA NIM**, Together, Cerebras, xAI (Grok), OpenAI, Anthropic, y modelos **locales** con Ollama o LM Studio. Cualquier otra API compatible con OpenAI (la mayoría hoy en día) se añade con un comando: `/add-provider`.
 - **Agentes por especialidad**: cada agente es un archivo `.md` con su prompt inicial. Vienen incluidos:
 
   | Agente | Para qué |

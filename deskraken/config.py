@@ -37,6 +37,24 @@ PROVIDERS = {
         "base_url": "https://api.deepseek.com/v1", "env": "DEEPSEEK_API_KEY",
         "model": "deepseek-chat", "desc": "DeepSeek, muy barato",
     },
+    "nvidia": {
+        "base_url": "https://integrate.api.nvidia.com/v1", "env": "NVIDIA_API_KEY",
+        "model": "meta/llama-3.3-70b-instruct",
+        "desc": "NVIDIA NIM: muchos modelos con capa gratuita (clave nvapi-...)",
+    },
+    "together": {
+        "base_url": "https://api.together.xyz/v1", "env": "TOGETHER_API_KEY",
+        "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+        "desc": "Together AI, con crédito inicial gratis",
+    },
+    "cerebras": {
+        "base_url": "https://api.cerebras.ai/v1", "env": "CEREBRAS_API_KEY",
+        "model": "llama-3.3-70b", "desc": "Cerebras, el más rápido, capa gratuita",
+    },
+    "xai": {
+        "base_url": "https://api.x.ai/v1", "env": "XAI_API_KEY",
+        "model": "grok-2-latest", "desc": "xAI Grok (de pago)",
+    },
     "openai": {
         "base_url": "https://api.openai.com/v1", "env": "OPENAI_API_KEY",
         "model": "gpt-4o-mini", "desc": "OpenAI (de pago)",
