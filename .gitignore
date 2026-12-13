@@ -6,3 +6,4 @@ dist/
 .venv/
 venv/
 .env
+tests/vuln_app.db

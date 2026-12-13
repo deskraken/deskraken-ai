@@ -26,7 +26,7 @@ mkdir -p "$DK_HOME" "$BIN"
 "$VENV/bin/pip" install --quiet --upgrade pip
 "$VENV/bin/pip" install --quiet "$DIR"
 
-for name in deskraken dk; do
+for name in deskraken dk deskraken-ai; do
   cat > "$BIN/$name" <<LAUNCH
 #!/usr/bin/env bash
 exec "$VENV/bin/python" -m deskraken "\$@"
@@ -34,7 +34,7 @@ LAUNCH
   chmod +x "$BIN/$name"
 done
 
-echo "✓ Listo. Escribe: deskraken   (o el atajo: dk)"
+echo "✓ Listo. Escribe: deskraken-ai   (o los atajos: deskraken / dk)"
 case ":$PATH:" in
   *":$BIN:"*) ;;
   *) echo "⚠ Añade esto a tu ~/.bashrc o ~/.zshrc:  export PATH=\"$BIN:\$PATH\"" ;;

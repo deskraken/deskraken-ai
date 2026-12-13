@@ -1,0 +1,58 @@
+# Playbooks propios para Deskraken.
+#
+# Ubicaciones que se cargan automáticamente:
+#   - ~/.deskraken/playbooks/*.yaml
+#   - ./playbooks/*.yaml
+#   - rutas en DESKRAKEN_PLAYBOOKS (separadas por os.pathsep)
+#
+# Ver detalle:  dk pentest playbooks --id ejemplo-healthcheck
+# Ejecutar:     dk pentest machine MiMaquina --yes --playbook ejemplo-healthcheck
+
+- id: ejemplo-healthcheck
+  title: Healthcheck web de sólo lectura
+  services: [http, https]
+  ports: [80, 443, 8080]
+  products: [web]
+  tech: [web]
+  severity: low
+  tags: [web, ejemplo]
+  generic: true                # aplica a cualquier superficie HTTP
+  prerequisites: "Endpoint de health expuesto."
+  detection:
+    - title: "Leer /health"
+      command: |
+        curl -sk "{url}/health" | head -40
+      expect: "(?i)status|ok|healthy"
+      risk: safe               # safe = se ejecuta con --checks safe
+      requires: [curl]         # se omite si el binario no está instalado
+      observe: true            # false = no crear observación al coincidir
+      timeout: 20
+  verification: "El endpoint responde con estado saludable."
+  references:
+    - "https://owasp.org/"
+
+- id: ejemplo-producto-especifico
+  title: Producto concreto — sólo si coincide producto/tecnología/CVE
+  services: [http, https]
+  ports: [80, 443]
+  products: [mi-producto]
+  tech: [mi-producto]
+  cves: [CVE-2099-0001]
+  severity: high
+  tags: [web, ejemplo]
+  # Sin generic: no aparece por el mero hecho de haber un servidor HTTP.
+  detection:
+    - title: "Versión del producto"
+      command: |
+        curl -sk "{url}/version" | head -20
+      expect: "(?i)mi-producto|version"
+      risk: safe
+      observe: false           # paso informativo: no genera observación
+      timeout: 15
+  exploitation:
+    - title: "Paso intrusivo (requiere --playbook o --auto-exploit)"
+      command: |
+        curl -sk "{url}/version"
+      risk: intrusive
+      timeout: 20
+  cleanup: "No aplica."

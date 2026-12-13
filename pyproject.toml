@@ -4,18 +4,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deskraken-ai"
-version = "0.1.0"
-description = "Agente de IA para la terminal: cualquier modelo, agentes por especialidad y visuales animadas"
+version = "0.3.0"
+description = "Agente de IA para la terminal: cualquier modelo, agentes por especialidad, pentesting autónomo y visuales animadas"
 readme = "README.md"
 requires-python = ">=3.9"
-dependencies = ["rich>=13", "httpx>=0.27", "prompt_toolkit>=3"]
+dependencies = ["rich>=13", "httpx>=0.27", "prompt_toolkit>=3", "pyyaml>=6"]
 
 [project.scripts]
 deskraken = "deskraken.cli:main"
+deskraken-ai = "deskraken.cli:main"
 dk = "deskraken.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["deskraken*"]
 
 [tool.setuptools.package-data]
-deskraken = ["agents/*.md"]
+deskraken = ["agents/*.md", "pentest/data/*.yaml"]

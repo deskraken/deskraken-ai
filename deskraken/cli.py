@@ -6,33 +6,20 @@ import sys
 from rich.console import Console
 from rich.text import Text
 
-from . import __version__, agents, config, providers
+from . import __version__, agents, config, integrations, providers
 from .agent import Agent
 from .ui import render, theme
 from .ui.neural import STYLES
+from .ui.slash import COMMANDS, CompleteStyle, SlashCompleter, menu_style
 
-HELP = [
-    ("/agent [nombre]", "Elegir el agente (ciberseguridad, marketing, trading…)"),
-    ("/agents", "Ver todos los agentes disponibles"),
-    ("/new-agent <nombre>", "Crear tu propio agente (.md)"),
-    ("/provider [nombre]", "Elegir proveedor de IA"),
-    ("/model [nombre]", "Elegir modelo del proveedor actual"),
-    ("/models [filtro]", "Listar modelos del proveedor (ej: /models free)"),
-    ("/key <proveedor> <clave>", "Guardar la API key de un proveedor"),
-    ("/add-provider <n> <url>", "Añadir un proveedor compatible con OpenAI"),
-    ("/theme [nombre]", "Cambiar colores de la consola"),
-    ("/viz [estilo]", "Cambiar la animación (neural, matrix, pulse, minimal)"),
-    ("/yolo", "Activar/desactivar aprobación automática de acciones"),
-    ("/clear", "Nueva conversación"),
-    ("/config", "Ver la configuración actual"),
-    ("/exit", "Salir"),
-]
+HELP = [(f"/{name} {usage}".rstrip(), desc) for name, usage, desc in COMMANDS]
 
 
 class App:
     def __init__(self, args):
         self.console = Console(highlight=False)
         self.cfg = config.load()
+        self.startup_note = None
         if args.provider:
             self.cfg["provider"] = args.provider
         if args.model:
@@ -43,10 +30,53 @@ class App:
             self.cfg["viz_style"] = args.viz
         if args.theme:
             self.cfg["theme"] = args.theme
+        if not args.provider:
+            self._auto_provider()
         theme.set_theme(self.cfg.get("theme", "kraken"))
         self.all_agents = agents.load_all()
         name = args.agent or self.cfg.get("agent") or "general"
         self.agent = Agent(self.cfg, self.console, self.all_agents.get(name) or self.all_agents["general"])
+
+    def _auto_provider(self):
+        """Si el proveedor actual no tiene clave, usa una credencial de OpenCode.
+
+        La elección es sólo en memoria: no se guarda en config.json. Así el
+        usuario puede probar Deskraken al instante con las claves que ya tiene
+        en OpenCode, y sigue pudiendo fijar su favorito con /provider.
+        """
+        current = self.cfg.get("provider", "demo")
+        if config.get_key(self.cfg, current):
+            return
+        for name in ("nvidia", "google", "opencode", "deepseek", "xai", "groq"):
+            if not config.get_key(self.cfg, name):
+                continue
+            self.cfg["provider"] = name
+            if not self.cfg.get("models", {}).get(name):
+                self.cfg.setdefault("models", {})[name] = (
+                    integrations.default_model(name) or config.get_model(self.cfg, name))
+            self.startup_note = (f"OpenCode detectado: usando {name} · "
+                                 f"{config.get_model(self.cfg, name)}. "
+                                 "Cámbialo con /provider o /model.")
+            return
+
+    # ---------- modelos ----------
+    def current_models(self):
+        """Modelos del proveedor actual (catálogo OpenCode, sin red)."""
+        return integrations.models_for(self.cfg["provider"])
+
+    def model_tag(self, provider=None, model=None):
+        info = integrations.model_info(provider or self.cfg["provider"],
+                                       model or config.get_model(self.cfg, provider or self.cfg["provider"]))
+        if not info:
+            return ""
+        tags = []
+        if info.get("free") is True:
+            tags.append("gratis")
+        elif info.get("free") is False and info.get("input_price") is not None:
+            tags.append(f"${info['input_price']:g}/${info['output_price']:g}")
+        if info.get("tools"):
+            tags.append("tools")
+        return " · ".join(tags)
 
     # ---------- utilidades ----------
     def say(self, msg, style="grey62"):
@@ -77,11 +107,18 @@ class App:
     def status_line(self):
         a = self.agent.agent_def
         prov = self.cfg["provider"]
+        model = config.get_model(self.cfg, prov)
         t = Text("  ")
         t.append(f"{a['icon']} {a['title']}", f"bold {self.accent()}")
-        t.append(f"  ·  {prov}/{config.get_model(self.cfg, prov)}", "grey62")
+        t.append(f"  ·  {prov} · {model}", "grey62")
+        tag = self.model_tag(prov, model)
+        if tag:
+            t.append(f"  ·  {tag}", "green" if "gratis" in tag else "grey50")
+        source = config.key_source(self.cfg, prov)
         if config.needs_key(self.cfg, prov) and not config.get_key(self.cfg, prov):
             t.append("  ·  sin API key", theme.t()["error"])
+        elif source:
+            t.append(f"  ·  key:{source}", "grey42")
         if self.cfg.get("permission_mode") == "auto":
             t.append("  ·  YOLO", "bold yellow")
         self.console.print(t)
@@ -90,9 +127,29 @@ class App:
         render.banner(self.console, __version__)
         self.status_line()
         self.say(f"  {os.getcwd()}", "grey42")
-        self.say("  /help comandos · /agent agentes · /exit salir\n", "grey50")
+        self.say("  /help comandos · escribe / para el menú · /exit salir\n", "grey50")
+        if self.startup_note:
+            self.say(f"  ⚡ {self.startup_note}", "yellow")
+            self.startup_note = None
 
     # ---------- comandos ----------
+    def cmd_pentest(self, arg):
+        if not arg:
+            return self.say("Uso: /pentest <url> [--repo ./codigo] [--llm] [--yes] … "
+                            "(o `dk pentest <url>` desde la terminal)", "grey70")
+        import shlex
+        from .pentest.cli import main as pentest_main
+        try:
+            argv = shlex.split(arg)
+        except ValueError as e:
+            return self.say(f"Argumentos inválidos: {e}", theme.t()["error"])
+        try:
+            code = pentest_main(argv)
+        except SystemExit as e:  # argparse
+            code = int(e.code or 0)
+        if code == 0:
+            self.say("  Evaluación finalizada. El informe está en el workspace indicado.", "grey54")
+
     def cmd_agent(self, arg):
         name = arg
         if not name:
@@ -141,45 +198,112 @@ class App:
         if name not in provs:
             return self.say(f"Proveedor desconocido: {name}", theme.t()["error"])
         self.agent.set_provider(name)
+        if not self.cfg.get("models", {}).get(name):
+            self.agent.set_model(integrations.default_model(name)
+                                 or config.get_model(self.cfg, name))
         self.save()
         self.status_line()
         env = provs[name].get("env")
         if config.needs_key(self.cfg, name) and not config.get_key(self.cfg, name):
-            self.say(f"  Falta la clave: /key {name} TU_CLAVE" + (f"  (o export {env}=...)" if env else ""),
-                     "yellow")
+            env_hint = ""
+            if isinstance(env, str):
+                env_hint = f"  (o export {env}=...)"
+            elif isinstance(env, list) and env:
+                env_hint = f"  (o export {env[0]}=...)"
+            self.say(f"  Falta la clave: /key {name} TU_CLAVE{env_hint}", "yellow")
 
     def _fetch_models(self, filt=""):
-        with self.console.status("Consultando modelos…"):
-            models = self.agent.provider.list_models()
-        if filt == "free":
-            models = [m for m in models if m.endswith(":free")]
-        elif filt:
-            models = [m for m in models if filt.lower() in m.lower()]
-        return models
+        """Modelos del proveedor actual como dicts {id, free, tools, ...}.
+
+        Primero usa el catálogo cacheado de OpenCode (sin red). Si el proveedor
+        no está en OpenCode, consulta su endpoint /models como antes.
+        """
+        filt = (filt or "").strip()
+        refresh = filt.lower() in ("--refresh", "refresh")
+        integrations.catalog(refresh=refresh)
+        items = integrations.models_for(self.cfg["provider"])
+        if not items:
+            with self.console.status("Consultando modelos…"):
+                names = self.agent.provider.list_models()
+            items = [{"id": n, "name": n, "free": None, "tools": None, "context": None}
+                     for n in names]
+        if filt and not refresh:
+            low = filt.lower()
+            if low == "free":
+                items = [m for m in items if m.get("free") is True]
+            elif low in ("paid", "pago"):
+                items = [m for m in items if m.get("free") is False]
+            elif low == "tools":
+                items = [m for m in items if m.get("tools")]
+            elif low not in ("all", "todos"):
+                items = [m for m in items
+                         if low in (m.get("id") or "").lower()
+                         or low in (m.get("name") or "").lower()]
+        return items
+
+    def _model_tags(self, m):
+        tags = []
+        if m.get("free") is True:
+            tags.append("gratis")
+        elif m.get("free") is False:
+            if m.get("input_price") is not None:
+                tags.append(f"${m['input_price']:g}/${m['output_price']:g}")
+            else:
+                tags.append("de pago")
+        if m.get("tools"):
+            tags.append("tools")
+        if m.get("context"):
+            tags.append(f"{m['context'] // 1000}k ctx")
+        if m.get("status") == "deprecated":
+            tags.append("deprecado")
+        return " · ".join(tags)
 
     def cmd_models(self, arg):
         try:
             models = self._fetch_models(arg.strip())
-        except (providers.ProviderError, Exception) as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             return self.say(f"No se pudo listar: {e}", theme.t()["error"])
-        for m in models[:80]:
-            self.say(f"  {m}", "grey70")
-        if len(models) > 80:
-            self.say(f"  … y {len(models) - 80} más (usa un filtro: /models llama)", "grey50")
-        self.say(f"  {len(models)} modelos. Elige con /model <nombre>", "grey50")
+        if not models:
+            return self.say("No hay modelos para este filtro. Prueba /models all o /import.",
+                            "grey50")
+        prov = self.cfg["provider"]
+        for m in models[:120]:
+            ident = m.get("id") or m.get("name") or ""
+            t = Text(f"  {ident:<44} ")
+            tags = self._model_tags(m)
+            t.append(tags or m.get("name") or "", "green" if "gratis" in tags else "grey50")
+            self.console.print(t)
+        if len(models) > 120:
+            self.say(f"  … y {len(models) - 120} más (usa un filtro: /models free)", "grey50")
+        updated = integrations.catalog_updated()
+        extra = f" · catálogo {updated}" if updated and integrations.models_for(prov) else ""
+        self.say(f"  {len(models)} modelos de {prov}{extra}. Elige con /model <nombre>", "grey50")
 
     def cmd_model(self, arg):
+        arg = (arg or "").strip()
         if not arg:
             try:
-                models = self._fetch_models()
+                models = self.current_models() or self._fetch_models()
             except Exception as e:  # noqa: BLE001
                 return self.say(f"No se pudo listar ({e}). Usa /model <nombre>", theme.t()["error"])
-            if len(models) > 30:
-                return self.say("Hay muchos modelos: usa /models <filtro> y luego /model <nombre>")
-            arg = self.pick("Elige modelo:", [(m, m) for m in models])
+            if not models:
+                return self.say("No hay catálogo todavía. Usa /import o /model <nombre>.")
+            opts = [(m.get("id") or m.get("name"),
+                     f"{m.get('id') or m.get('name')}  {self._model_tags(m)}")
+                    for m in models[:60]]
+            arg = self.pick("Elige modelo:", opts)
             if not arg:
                 return
-        self.agent.set_model(arg.strip())
+        prov = self.cfg["provider"]
+        ids = {m.get("id") for m in integrations.models_for(prov)}
+        if arg.startswith(prov + "/"):
+            candidate = arg[len(prov) + 1:]
+            # nvidia y otros usan IDs con el prefijo del fabricante
+            # ("nvidia/nemotron…"): sólo quita el prefijo del proveedor si el
+            # resto es el ID real del catálogo, no si el ID ya lo incluye.
+            if candidate and arg not in ids and (candidate in ids or not ids):
+                arg = candidate
+        self.agent.set_model(arg)
         self.save()
         self.status_line()
 
@@ -193,6 +317,75 @@ class App:
         if prov == self.cfg["provider"]:
             self.agent.set_provider(prov)
         self.say(f"Clave guardada para {prov} en {config.CONFIG_FILE} (solo tu usuario puede leerla)")
+
+    def _import_opencode(self):
+        if not integrations.available():
+            return self.say("No encuentro el binario de OpenCode. Instálalo o define OPENCODE_BIN.",
+                            theme.t()["error"])
+        integrations.clear_cache()
+        with self.console.status("Leyendo credenciales y catálogo de OpenCode…"):
+            creds = integrations.credentials(refresh=True)
+            result = integrations.refresh_models()
+        if not creds:
+            return self.say("OpenCode no tiene credenciales activas. Usa `opencode auth login`.",
+                            theme.t()["error"])
+        names = ", ".join(f"{p} ({c.get('kind')})" for p, c in sorted(creds.items()))
+        self.say(f"  ✓ Credenciales de OpenCode: {len(creds)} · {names}", "green")
+        if result.get("ok"):
+            counts = integrations.provider_count()
+            free = sum(1 for m in result["models"] if m.get("free") is True)
+            detail = " · ".join(f"{p}:{n}" for p, n in sorted(counts.items()))
+            self.say(f"  ✓ Catálogo: {result['count']} modelos ({free} gratis) · {detail}", "green")
+            self.say(f"  ✓ Cache: {integrations.CACHE_FILE}", "grey50")
+        else:
+            self.say(f"  ✖ No se pudo leer `opencode models`: {result.get('error')}",
+                     theme.t()["error"])
+
+    def cmd_import(self, _):
+        self._import_opencode()
+        self.status_line()
+
+    def cmd_sync(self, _):
+        self.cmd_import("")
+
+    def cmd_opencode(self, arg):
+        action = (arg or "").strip().lower()
+        if action in ("refresh", "sync", "import", "--refresh"):
+            return self.cmd_import("")
+        if action in ("probe", "test", "probar"):
+            rows = integrations.probe()
+            if not rows:
+                return self.say("No hay credenciales de OpenCode para probar.", "yellow")
+            for row in rows:
+                if row.get("ok"):
+                    extra = f"{row.get('models')} modelos" if row.get("models") else "OK"
+                    self.say(f"  ✓ {row['provider']:<9} HTTP {row.get('status')} · {extra}", "green")
+                else:
+                    err = (row.get("error") or "sin detalle")[:120]
+                    self.say(f"  ✖ {row['provider']:<9} {err}", "red")
+            self.say("  HTTP 200 = clave aceptada; el saldo o límite se comprueba al usar el modelo.",
+                     "grey50")
+            return
+        summary = integrations.summary()
+        self.say("  OpenCode", f"bold {self.accent()}")
+        if not summary["available"]:
+            self.say("  ✖ binario no encontrado (OPENCODE_BIN)", "red")
+        else:
+            self.say(f"  binario: {summary['binary']}", "grey50")
+        creds = summary["credentials"]
+        if not creds:
+            self.say("  sin credenciales. Ejecuta `opencode auth login` y luego /import.", "yellow")
+        for row in creds:
+            state = "expirada" if row.get("expired") else "activa"
+            self.say(f"    {row['provider']:<9} {row['kind']:<5} {state:<9} {row['label']}", "grey70")
+        self.say(f"  catálogo: {summary['count']} modelos · {summary['updated'] or 'sin datos'}",
+                 "grey70")
+        for name in integrations.PROVIDER_NAMES:
+            info = summary["providers"].get(name, {})
+            key = "✓" if info.get("credential") else "·"
+            self.say(f"    {key} {name:<9} {info.get('models', 0):>2} modelos · "
+                     f"{info.get('base_url')}", "grey54")
+        self.say("  /import refresca · /opencode probe prueba cada clave", "grey50")
 
     def cmd_add_provider(self, arg):
         parts = arg.split()
@@ -256,18 +449,22 @@ class App:
     def cmd_config(self, _):
         p = self.cfg["provider"]
         rows = [("Agente", self.agent.agent_def["name"]), ("Proveedor", p),
-                ("Modelo", config.get_model(self.cfg, p)), ("Tema", theme.name()),
+                ("Modelo", config.get_model(self.cfg, p)),
+                ("Clave", config.key_source(self.cfg, p) or "sin clave"),
+                ("OpenCode", f"{len(integrations.models())} modelos · "
+                             f"{len(integrations.credentials())} credenciales"),
+                ("Tema", theme.name()),
                 ("Animación", self.cfg.get("viz_style", "neural")),
                 ("Permisos", self.cfg.get("permission_mode", "ask")),
                 ("Archivo", str(config.CONFIG_FILE))]
         for k, v in rows:
             t = Text(f"  {k:<10} ", "grey50")
-            t.append(v)
+            t.append(str(v))
             self.console.print(t)
 
     def cmd_help(self, _):
         for c, d in HELP:
-            t = Text(f"  {c:<26}", f"bold {self.accent()}")
+            t = Text(f"  {c:<32}", f"bold {self.accent()}")
             t.append(d, "grey70")
             self.console.print(t)
 
@@ -298,7 +495,14 @@ class App:
         except ImportError:
             return lambda: input("❯ ")
         config.HOME.mkdir(parents=True, exist_ok=True)
-        session = PromptSession(history=FileHistory(str(config.HISTORY_FILE)))
+        session = PromptSession(
+            history=FileHistory(str(config.HISTORY_FILE)),
+            completer=SlashCompleter(self),
+            complete_while_typing=True,
+            complete_style=CompleteStyle.COLUMN,
+            reserve_space_for_menu=10,
+            style=menu_style(self.accent()),
+        )
 
         def ask():
             hexc = self.accent().lstrip("#")
@@ -330,6 +534,9 @@ class App:
 
 
 def main():
+    if sys.argv[1:2] == ["pentest"]:
+        from .pentest.cli import main as pentest_main
+        raise SystemExit(pentest_main(sys.argv[2:]))
     ap = argparse.ArgumentParser(prog="deskraken", description="Deskraken AI — agente de IA para tu terminal")
     ap.add_argument("prompt", nargs="*", help="Pregunta directa (sin entrar al modo interactivo)")
     ap.add_argument("-a", "--agent", help="Agente a usar (general, ciberseguridad, trading…)")

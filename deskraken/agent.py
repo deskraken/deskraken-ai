@@ -15,10 +15,12 @@ from .ui.neural import NeuralViz
 BASE_PROMPT = """Eres Deskraken AI, un agente que trabaja en la terminal del usuario.
 Respondes en el idioma del usuario, de forma clara y directa.
 
-Herramientas disponibles: bash, read_file, write_file, edit_file, list_dir, grep.
+Herramientas disponibles: {tools}.
 - Úsalas cuando necesites información real del sistema en vez de suponer.
 - Las acciones que modifican algo pueden requerir aprobación del usuario; si te la niegan,
   no insistas: propone otra opción.
+- Para una evaluación de seguridad completa con recon, explotación y reporte, el usuario
+  puede ejecutar `dk pentest <url>` (o `/pentest <url>` dentro del REPL).
 
 Entorno:
 - Directorio actual: {cwd}
@@ -31,8 +33,9 @@ def build_system_prompt(agent: dict) -> str:
     system = f"{platform.system()} {platform.machine()}"
     if "com.termux" in os.environ.get("PREFIX", ""):
         system += " (Termux en Android)"
+    tool_names = ", ".join(t["function"]["name"] for t in tools.SPECS)
     prompt = BASE_PROMPT.format(cwd=os.getcwd(), system=system,
-                                date=datetime.date.today().isoformat())
+                                date=datetime.date.today().isoformat(), tools=tool_names)
     if agent and agent.get("prompt"):
         prompt += f"\n# Tu rol: {agent.get('title', '')}\n{agent['prompt']}\n"
     ctx = Path.cwd() / "DESKRAKEN.md"  # instrucciones del proyecto, como CLAUDE.md
